@@ -1,0 +1,9 @@
+[submodule "dependencies/argparse"]
+	path = dependencies/argparse
+	url = https://github.com/p-ranav/argparse.git
+[submodule "dependencies/loguru"]
+	path = dependencies/loguru
+	url = https://github.com/emilk/loguru.git
+[submodule "dependencies/Zydis"]
+	path = dependencies/Zydis
+	url = https://github.com/zyantific/zydis.git
