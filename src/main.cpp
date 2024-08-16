@@ -6,6 +6,7 @@ void ParseArgs(int argc, char* argv[], argparse::ArgumentParser& args)
 {
 	args.add_argument("-if", "-infile").required();
 	args.add_argument("-of", "-outfile").required();
+	args.add_argument("-sn", "-sectionname").required().default_value(".0EZAC");
 
 	try {
 		args.parse_args(argc, argv);
@@ -32,8 +33,9 @@ int main(int argc, char* argv[])
 
 	const std::string InFilePath = args.get("-if");
 	const std::string OutFilePath = args.get("-of");
+	const std::string SectionName = args.get("-sn");
 
-	AlcatrazSolver Solver(InFilePath);
+	Alcatraz::Solver Solver(InFilePath);
 	if (!Solver.IsValid())
 	{
 		LOG_F(ERROR, "Failed to load image!");
@@ -41,7 +43,19 @@ int main(int argc, char* argv[])
 	}
 	LOG_F(INFO, "Loaded image.");
 
-	// ...
+	if (!Solver.Solve(SectionName, ZYDIS_REGISTER_EAX))
+	{
+		LOG_F(ERROR, "Failed to solve image!");
+		std::exit(1);
+	}
+	LOG_F(INFO, "Solved image.");
+
+	if (!Solver.SaveImage(OutFilePath))
+	{
+		LOG_F(ERROR, "Failed to save image!");
+		std::exit(1);
+	}
+	LOG_F(INFO, "Saved image.");
 
 	LOG_F(INFO, "Finished.");
 	return 0;

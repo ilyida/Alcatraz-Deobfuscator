@@ -1,26 +1,40 @@
 #pragma once
-#include <memory>
+#include <Windows.h>
+
+#include <optional>
 #include <string>
 
-class AlcatrazSolver
+#include <alcatraz/cfsolver.hpp>
+#include <alcatraz/context.hpp>
+
+namespace Alcatraz
 {
-public:
-	AlcatrazSolver(const std::string& FilePath);
+	class Solver
+	{
+	public:
+		explicit Solver(const std::string& FilePath);
 
-public:
-	bool LoadImageFromDisk(const std::string& FilePath);
-	bool SaveImageToDisk();
+	public:
+		bool LoadImageFromDisk(const std::string& FilePath);
+		bool SaveImage(const std::string& FilePath);
 
-public:
-	bool IsValid() { return m_Valid; }
+	public:
+		bool Solve(const std::string& AlcatrazSectionName, ZydisRegister DispatcherRegister);
 
-private:
-	// State data.
-	//
-	bool m_Valid = false;
+	private:
+		std::optional<IMAGE_SECTION_HEADER> GetSectionByName(const std::string& SectionName);
 
-	// Loaded image data.
-	//
-	std::unique_ptr<uint8_t[]> m_ImageBuffer = nullptr;
-	size_t m_ImageBufferSize = 0;
-};
+	public:
+		bool IsValid() { return m_Valid; }
+
+	private:
+		// State data.
+		//
+		std::shared_ptr<AlcatrazState> m_State = nullptr;
+		bool m_Valid = false;
+
+		// Constructor initialized data.
+		//
+		std::unique_ptr<CFSolver> m_CFSolver = nullptr;
+	};
+}

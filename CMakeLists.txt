@@ -11,7 +11,8 @@ add_subdirectory(dependencies/Zydis)
 
 add_executable(EZFN-Deobfuscator
     src/main.cpp
- "src/alcatraz/alcatraz.cpp")
+    src/alcatraz/alcatraz.cpp
+    src/alcatraz/cfsolver.cpp)
 
 target_include_directories(EZFN-Deobfuscator PRIVATE
     include
