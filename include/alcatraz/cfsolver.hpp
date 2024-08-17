@@ -17,13 +17,41 @@ namespace Alcatraz
 
 	private:
 		bool GatherRoutines();
+		bool CreateBasicBlocks();
 
 	private:
 		struct FlattenedRoutine
 		{
+			struct BasicBlock
+			{
+				struct BlockEdge
+				{
+
+				};
+
+				std::vector<ZydisDisassembledInstruction> Instructions;
+
+				uint64_t OriginalAddr = 0;
+				uint64_t ReassembledAddr = 0;
+
+				BlockEdge Edge;
+				BlockEdge ConditionalEdge;
+			};
+
+			std::vector<BasicBlock> BasicBlocks = {};
+
 			uint64_t OriginalAddr = 0;
 			uint64_t ReassembledAddr = 0;
+			uint64_t FirstCMPAddr = 0;
 		};
+		struct DispatcherBlock
+		{
+			uint64_t Index;
+			uint64_t Address;
+		};
+
+	private:
+		std::vector<DispatcherBlock> GetDispatcherBlocks(const FlattenedRoutine& Routine);
 
 	private:
 		static const inline std::unordered_set<ZydisMnemonic> m_DecryptionMnemonics = {
