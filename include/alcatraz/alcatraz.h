@@ -4,8 +4,8 @@
 #include <optional>
 #include <string>
 
-#include <alcatraz/cfsolver.hpp>
-#include <alcatraz/context.hpp>
+#include <alcatraz/cfsolver.h>
+#include <alcatraz/context.h>
 
 namespace Alcatraz
 {
@@ -19,10 +19,10 @@ namespace Alcatraz
 		bool SaveImage(const std::string& FilePath);
 
 	public:
-		bool Solve(const std::string& AlcatrazSectionName, ZydisRegister DispatcherRegister);
+		bool Solve(ZydisRegister DispatcherRegister);
 
 	private:
-		std::optional<IMAGE_SECTION_HEADER> GetSectionByName(const std::string& SectionName);
+		std::optional<IMAGE_SECTION_HEADER> GetAlcatrazSection();
 
 	public:
 		bool IsValid() { return m_Valid; }

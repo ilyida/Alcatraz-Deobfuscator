@@ -1,4 +1,4 @@
-#include <alcatraz/alcatraz.hpp>
+#include <alcatraz/alcatraz.h>
 #include <loguru.hpp>
 
 #include <fstream>
@@ -10,6 +10,7 @@ Alcatraz::Solver::Solver(const std::string& FilePath)
 
 	m_CFSolver = std::make_unique<CFSolver>(m_State);
 }
+
 
 bool Alcatraz::Solver::LoadImageFromDisk(const std::string& FilePath)
 {
@@ -33,11 +34,11 @@ bool Alcatraz::Solver::LoadImageFromDisk(const std::string& FilePath)
 	if (NtHeaders.Signature != IMAGE_NT_SIGNATURE)
 		return false;
 
-	// OptionalHeader.SizeOfImage is the total virtual size of the image.
+	// OptionalHeader.SizeOfImage is the total virtual size of the image, not size on disk.
 	//
 	m_State->ImageBufferSize = NtHeaders.OptionalHeader.SizeOfImage;
 	m_State->ImageBuffer = std::make_unique<uint8_t[]>(m_State->ImageBufferSize);
-
+	
 	// Copy the headers.
 	//
 	InFile.seekg(0, std::ios::beg);
@@ -58,6 +59,7 @@ bool Alcatraz::Solver::LoadImageFromDisk(const std::string& FilePath)
 	InFile.close();
 	return true;
 }
+
 bool Alcatraz::Solver::SaveImage(const std::string& FilePath)
 {
 	// We can't save if we have not loaded an image.
@@ -68,7 +70,7 @@ bool Alcatraz::Solver::SaveImage(const std::string& FilePath)
 	std::ofstream OutFile(FilePath, std::ios::binary);
 	if (!OutFile.is_open())
 		return false;
-
+	
 	PIMAGE_DOS_HEADER DosHeader = reinterpret_cast<PIMAGE_DOS_HEADER>(m_State->ImageBuffer.get());
 	if (DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
 		return false;
@@ -98,11 +100,14 @@ bool Alcatraz::Solver::SaveImage(const std::string& FilePath)
 	return true;
 }
 
-bool Alcatraz::Solver::Solve(const std::string& AlcatrazSectionName, ZydisRegister DispatcherRegister)
+
+bool Alcatraz::Solver::Solve(ZydisRegister DispatcherRegister)
 {
-	std::optional<IMAGE_SECTION_HEADER> AlcatrazSection = GetSectionByName(AlcatrazSectionName);
+	std::optional<IMAGE_SECTION_HEADER> AlcatrazSection = GetAlcatrazSection();
 	if (!AlcatrazSection.has_value())
 		return false;
+
+	LOG_F(INFO, "Found Alcatraz section -> %s", AlcatrazSection.value().Name);
 
 	m_State->AlcatrazSection = AlcatrazSection.value();
 	m_State->DispatcherRegister = DispatcherRegister;
@@ -110,7 +115,8 @@ bool Alcatraz::Solver::Solve(const std::string& AlcatrazSectionName, ZydisRegist
 	return m_CFSolver->Solve();
 }
 
-std::optional<IMAGE_SECTION_HEADER> Alcatraz::Solver::GetSectionByName(const std::string& SectionName)
+
+std::optional<IMAGE_SECTION_HEADER> Alcatraz::Solver::GetAlcatrazSection()
 {
 	PIMAGE_DOS_HEADER DosHeader = reinterpret_cast<PIMAGE_DOS_HEADER>(m_State->ImageBuffer.get());
 	if (DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
@@ -120,14 +126,20 @@ std::optional<IMAGE_SECTION_HEADER> Alcatraz::Solver::GetSectionByName(const std
 	if (NtHeaders->Signature != IMAGE_NT_SIGNATURE)
 		return std::nullopt;
 
+	PIMAGE_SECTION_HEADER LastExecutableSection = nullptr;
 	PIMAGE_SECTION_HEADER SectionHeaders = IMAGE_FIRST_SECTION(NtHeaders);
 	for (WORD SectIdx = 0; SectIdx < NtHeaders->FileHeader.NumberOfSections; SectIdx++)
 	{
 		PIMAGE_SECTION_HEADER Section = &SectionHeaders[SectIdx];
-		if (!strncmp(reinterpret_cast<char*>(Section->Name), SectionName.c_str(), IMAGE_SIZEOF_SHORT_NAME))
+		if (Section->Characteristics == (IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_CNT_CODE))
 		{
-			return *Section;
+			LastExecutableSection = Section;
 		}
+	}
+
+	if (LastExecutableSection)
+	{
+		return *LastExecutableSection;
 	}
 
 	return std::nullopt;

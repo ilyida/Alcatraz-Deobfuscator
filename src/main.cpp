@@ -1,12 +1,11 @@
 #include <loguru.hpp>
 #include <argparse/argparse.hpp>
-#include <alcatraz/alcatraz.hpp>
+#include <alcatraz/alcatraz.h>
 
 void ParseArgs(int argc, char* argv[], argparse::ArgumentParser& args)
 {
 	args.add_argument("-if", "-infile").required();
 	args.add_argument("-of", "-outfile").required();
-	args.add_argument("-sn", "-sectionname").required().default_value(".0EZAC");
 
 	try {
 		args.parse_args(argc, argv);
@@ -17,6 +16,7 @@ void ParseArgs(int argc, char* argv[], argparse::ArgumentParser& args)
 		std::exit(1);
 	}
 }
+
 void InitLoguru(int argc, char* argv[])
 {
 	loguru::g_preamble_thread = false;
@@ -24,6 +24,7 @@ void InitLoguru(int argc, char* argv[])
 	loguru::g_preamble_time = false;
 	loguru::init(argc, argv);
 }
+
 
 int main(int argc, char* argv[])
 {
@@ -33,7 +34,6 @@ int main(int argc, char* argv[])
 
 	const std::string InFilePath = args.get("-if");
 	const std::string OutFilePath = args.get("-of");
-	const std::string SectionName = args.get("-sn");
 
 	Alcatraz::Solver Solver(InFilePath);
 	if (!Solver.IsValid())
@@ -43,7 +43,7 @@ int main(int argc, char* argv[])
 	}
 	LOG_F(INFO, "Loaded image.");
 
-	if (!Solver.Solve(SectionName, ZYDIS_REGISTER_EAX))
+	if (!Solver.Solve(ZYDIS_REGISTER_EAX))
 	{
 		LOG_F(ERROR, "Failed to solve image!");
 		std::exit(1);
@@ -56,7 +56,7 @@ int main(int argc, char* argv[])
 		std::exit(1);
 	}
 	LOG_F(INFO, "Saved image.");
-
+	
 	LOG_F(INFO, "Finished.");
 	return 0;
 }
