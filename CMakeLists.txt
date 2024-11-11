@@ -13,6 +13,7 @@ add_executable(EZFN-Deobfuscator
     src/main.cpp
     src/alcatraz/alcatraz.cpp
     src/alcatraz/cfsolver.cpp
+    src/alcatraz/mutation.cpp
     include/alcatraz/mutation.h)
 
 target_include_directories(EZFN-Deobfuscator PRIVATE

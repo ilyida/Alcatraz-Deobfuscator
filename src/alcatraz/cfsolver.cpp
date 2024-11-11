@@ -1,14 +1,16 @@
 #include <alcatraz/cfsolver.h>
+#include <alcatraz/alcatraz.h>
 #include <emulator.h>
 #include <loguru.hpp>
 
 #include <array>
 #include <queue>
 #include <algorithm>
+#include <fstream>
 
-bool Alcatraz::CFSolver::Solve()
+bool Alcatraz::CFSolver::Solve(const std::string& OutRoutineList)
 {
-	return GatherRoutines() && CreateBasicBlocks() && EmitBasicBlocks();
+	return GatherRoutines() && CreateBasicBlocks() && EmitBasicBlocks() && DumpRoutineAddresses(OutRoutineList);
 }
 
 
@@ -31,10 +33,11 @@ bool Alcatraz::CFSolver::GatherRoutines()
 		{
 			RuntimeAddress += Ins.info.length;
 
-			if (IsDispatcherStart(Ins.runtime_address, &CurrentRoutine))
+			if (IsDispatcherStart(Ins.runtime_address, &CurrentRoutine) && SolveDispatcherIndex(RuntimeAddress, CurrentRoutine.FirstDispatcherIndex))
 			{
 				m_Routines.push_back(CurrentRoutine);
 				RuntimeAddress = CurrentRoutine.FirstCMPAddr;
+				CurrentRoutine = {};
 			}
 		}
 		else
@@ -69,11 +72,264 @@ bool Alcatraz::CFSolver::CreateBasicBlocks()
 
 bool Alcatraz::CFSolver::EmitBasicBlocks()
 {
+	uint64_t DeobfSectionStart = m_State->Solver->CreateDeobfuscatedSection(0x10000);
+	uint64_t DeobfSectionOffset = 0;
 
+	for (auto& Routine : m_Routines)
+	{
+		if (!RecursiveBlockEmittion(Routine.FirstDispatcherIndex, Routine.BasicBlocks, DeobfSectionStart, DeobfSectionOffset, Routine.ReassembledAddr))
+		{
+			LOG_F(ERROR, "Failed to emit basic blocks!");
+			continue;
+		}
+
+		// Pad 16 empty bytes between each routine.
+		//
+		m_State->Solver->GrowDeobfuscatedSection(DeobfSectionOffset + 16);
+		std::memset(m_State->ImageBuffer.get() + DeobfSectionStart + DeobfSectionOffset, 0, 16);
+		DeobfSectionOffset += 16;
+
+		// Patch a JMP from the Alcatraz function to the deobfuscated function.
+		//
+		ZyanUSize InsLength = ZYDIS_MAX_INSTRUCTION_LENGTH;
+		if (!EncodeJump(Routine.OriginalAddr, Routine.ReassembledAddr, InsLength))
+		{
+			LOG_F(ERROR, "Failed to encode JMP from Alcatraz to Deobf!");
+		}
+	}
+
+	if (!m_State->Solver->TrimDeobfuscatedSection(DeobfSectionOffset))
+	{
+		LOG_F(ERROR, "Failed to trim deobfuscated section!");
+		return false;
+	}
 
 	return true;
 }
 
+bool Alcatraz::CFSolver::DumpRoutineAddresses(const std::string& OutRoutineList)
+{
+	std::ofstream OutFile(OutRoutineList);
+	if (!OutFile.is_open())
+		return false;
+
+	for (auto& Routine : m_Routines)
+	{
+		OutFile << "0:0x" << std::hex << std::uppercase << Routine.ReassembledAddr << std::endl;
+		OutFile << "1:0x" << std::hex << std::uppercase << Routine.OriginalAddr << std::endl;
+	}
+
+	return true;
+}
+
+
+bool Alcatraz::CFSolver::RecursiveBlockEmittion(size_t StartIndex, std::vector<FlattenedRoutine::BasicBlock>& BasicBlocks, uint64_t DeobfSectionStart, uint64_t& DeobfSectionOffset, uint64_t& OutputStartAddress)
+{
+	std::vector<size_t> PendingConds = {}; // List of indexes into the BasicBlocks array of basic blocks with conditional branches that need emitting.
+	std::vector<size_t> FailedConds = {}; // List of indexes that weren't able to be resolved in the PendingConds fix. (Unfollowed control paths)
+	size_t CurrentIndex = StartIndex;
+
+	auto BlockScan = [BasicBlocks](uint64_t Address) -> std::optional<size_t>
+		{
+			for (size_t i = 0; i < BasicBlocks.size(); i++)
+			{
+				const auto& Block = BasicBlocks[i];
+				if (Block.OriginalAddr == Address)
+				{
+					return i;
+				}
+			}
+
+			return std::nullopt;
+		};
+	auto ResolveConditionals = [&]()
+		{
+			for (const auto& BlockIdx : PendingConds)
+			{
+				auto& BasicBlock = BasicBlocks[BlockIdx];
+
+				// The conditional control flow instruction should always be the final instruction.
+				//
+				const auto& CondIns = BasicBlock.Instructions[BasicBlock.Instructions.size() - 1];
+				const auto CondTargetBlock = BlockScan(BasicBlock.ConditionalEdge.BlockAddr);
+				if (!CondTargetBlock.has_value())
+				{
+					LOG_F(ERROR, "Conditional edge does not point to a valid basic block!");
+					return;
+				}
+
+				if (BasicBlocks[CondTargetBlock.value()].ReassembledAddr)
+				{
+					ZydisEncoderRequest Enc;
+					if (ZYAN_FAILED(ZydisEncoderDecodedInstructionToEncoderRequest(&CondIns.info, CondIns.operands, CondIns.info.operand_count_visible, &Enc)))
+					{
+						LOG_F(ERROR, "Failed to convert instruction to encoder request -> %s", CondIns.text);
+						std::exit(1);
+					}
+
+					if (Enc.operands[0].type != ZYDIS_OPERAND_TYPE_IMMEDIATE)
+					{
+						LOG_F(ERROR, "Unresolved conditional basic block edge does not use IMM for jump -> %s", CondIns.text);
+						return;
+					}
+
+					// Force a minimum of REL32 branch width to avoid address range issues.
+					//
+					Enc.branch_type = max(ZYDIS_BRANCH_TYPE_NEAR, Enc.branch_type);
+					Enc.branch_width = max(ZYDIS_BRANCH_WIDTH_32, Enc.branch_width);
+					Enc.operands[0].imm.u = BasicBlocks[CondTargetBlock.value()].ReassembledAddr;
+
+					ZyanUSize InsLength = BasicBlock.ConditionalEdge.ReassembledInstructionSize;
+					if (ZYAN_FAILED(ZydisEncoderEncodeInstructionAbsolute(&Enc, m_State->ImageBuffer.get() + BasicBlock.ConditionalEdge.ReassembledInstructionOffset, &InsLength, BasicBlock.ConditionalEdge.ReassembledInstructionOffset)))
+					{
+						LOG_F(ERROR, "Failed to encode instruction.");
+						std::exit(1);
+					}
+				}
+				else
+				{
+					// Target basic block has not been emitted yet, this means it is on a conditional
+					// only control flow path. Queue the path to be emitted.
+					//
+					FailedConds.push_back(CondTargetBlock.value());
+				}
+			}
+		};
+
+	while (true)
+	{
+		auto& BasicBlock = BasicBlocks[CurrentIndex];
+
+		// Handle block re-exploring.
+		//
+		if (BasicBlock.ReassembledAddr)
+		{
+			// If we are re-exploring a block we should place a jump to the already
+			// emitted block, instead of reemitting the block in an infinite loop.
+			//
+			m_State->Solver->GrowDeobfuscatedSection(DeobfSectionOffset + ZYDIS_MAX_INSTRUCTION_LENGTH);
+
+			ZyanUSize InsLength = ZYDIS_MAX_INSTRUCTION_LENGTH;
+			if (!EncodeJump(DeobfSectionStart + DeobfSectionOffset, BasicBlock.ReassembledAddr, InsLength))
+			{
+				LOG_F(ERROR, "Failed to encode JMP for looping basic blocks!");
+				return false;
+			}
+
+			DeobfSectionOffset += InsLength;
+			break;
+		}
+
+		BasicBlock.ReassembledAddr = DeobfSectionStart + DeobfSectionOffset;
+		if (!OutputStartAddress)
+		{
+			OutputStartAddress = BasicBlock.ReassembledAddr;
+		}
+		m_State->Solver->GrowDeobfuscatedSection(DeobfSectionOffset + BasicBlock.Instructions.size() * ZYDIS_MAX_INSTRUCTION_LENGTH);
+
+		for (const auto& Ins : BasicBlock.Instructions)
+		{
+			ZydisEncoderRequest Req;
+			if (ZYAN_FAILED(ZydisEncoderDecodedInstructionToEncoderRequest(&Ins.info, Ins.operands, Ins.info.operand_count_visible, &Req)))
+			{
+				LOG_F(ERROR, "Failed to convert instruction to encoder request -> %s", Ins.text);
+				std::exit(1);
+			}
+
+			// Force all branching instructions to use a minimum of REL32 branching
+			// to avoid address range issues on REL8 and REL16 branches.
+			//
+			if ((Ins.runtime_address == BasicBlock.Edge.InstructionAddr || Ins.runtime_address == BasicBlock.ConditionalEdge.InstructionAddr) && (IsCondJump(Ins) || IsJump(Ins)))
+			{
+				Req.branch_type = max(ZYDIS_BRANCH_TYPE_NEAR, Req.branch_type);
+				Req.branch_width = max(ZYDIS_BRANCH_WIDTH_32, Req.branch_width);
+			}
+
+			// Resolve all relative operands as if instruction was at runtime address 0.
+			//
+			uint64_t Delta = Ins.runtime_address + Ins.info.length;
+			for (int i = 0; i < Ins.info.operand_count_visible; i++)
+			{
+				auto& Operand = Req.operands[i];
+				const auto& FullOperand = Ins.operands[i];
+
+				if (Operand.type == ZYDIS_OPERAND_TYPE_IMMEDIATE && FullOperand.imm.is_relative)
+				{
+					Operand.imm.s += Delta;
+				}
+				else if (Operand.type == ZYDIS_OPERAND_TYPE_MEMORY && Operand.mem.base == ZYDIS_REGISTER_RIP)
+				{
+					Operand.mem.displacement += Delta;
+				}
+			}
+
+			// Encode new instruction.
+			//
+			ZyanUSize ReqSize = ZYDIS_MAX_INSTRUCTION_LENGTH;
+			if (ZYAN_FAILED(ZydisEncoderEncodeInstructionAbsolute(&Req, m_State->ImageBuffer.get() + DeobfSectionStart + DeobfSectionOffset, &ReqSize, DeobfSectionStart + DeobfSectionOffset)))
+			{
+				LOG_F(ERROR, "Failed to encode instruction.");
+				std::exit(1);
+			}
+
+			if (BasicBlock.ConditionalEdge.Valid && Ins.runtime_address == BasicBlock.ConditionalEdge.InstructionAddr)
+			{
+				BasicBlock.ConditionalEdge.ReassembledInstructionSize = ReqSize;
+				BasicBlock.ConditionalEdge.ReassembledInstructionOffset = DeobfSectionStart + DeobfSectionOffset;
+				BasicBlock.ConditionalEdge.EdgeIns = Req;
+			}
+
+			// Technically not needed.
+			//
+			if (BasicBlock.Edge.Valid && Ins.runtime_address == BasicBlock.Edge.InstructionAddr)
+			{
+				BasicBlock.Edge.ReassembledInstructionSize = ReqSize;
+				BasicBlock.Edge.ReassembledInstructionOffset = DeobfSectionStart + DeobfSectionOffset;
+				BasicBlock.Edge.EdgeIns = Req;
+			}
+
+			DeobfSectionOffset += ReqSize;
+		}
+
+		if (BasicBlock.ConditionalEdge.Valid)
+		{
+			PendingConds.push_back(CurrentIndex);
+		}
+
+		if (BasicBlock.Edge.Valid && BasicBlock.Edge.BlockAddr >= m_State->AlcatrazSection.VirtualAddress)
+		{
+			const auto NextIdx = BlockScan(BasicBlock.Edge.BlockAddr);
+			if (NextIdx.has_value())
+			{
+				CurrentIndex = NextIdx.value();
+			}
+			else
+			{
+				LOG_F(ERROR, "Failed to find unconditional edge corresponding basic block! (0x%08X)", BasicBlock.Edge.BlockAddr);
+				break;
+			}
+		}
+		else
+		{
+			// No unconditional edge, we have reached the end of this control flow path.
+			//
+			break;
+		}
+	}
+
+	ResolveConditionals();
+	while (!FailedConds.empty())
+	{
+		for (const auto& BlockIdx : FailedConds)
+		{
+			RecursiveBlockEmittion(BlockIdx, BasicBlocks, DeobfSectionStart, DeobfSectionOffset, OutputStartAddress);
+		}
+		FailedConds.clear();
+		ResolveConditionals();
+	}
+
+	return true;
+}
 
 bool Alcatraz::CFSolver::AssembleBasicBlocks(FlattenedRoutine& Routine)
 {
@@ -187,6 +443,8 @@ bool Alcatraz::CFSolver::AssembleBasicBlocks(FlattenedRoutine& Routine)
 				CurrentBlock.Edge.Valid = true;
 				CurrentBlock.Edge.InstructionAddr = Ins.runtime_address;
 
+				bool PushIns = true;
+
 				if ((Ins.operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY && Ins.operands[0].mem.base == ZYDIS_REGISTER_RIP) ||
 					(Ins.operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && Ins.operands[0].imm.is_relative))
 				{
@@ -212,9 +470,16 @@ bool Alcatraz::CFSolver::AssembleBasicBlocks(FlattenedRoutine& Routine)
 						}
 						CurrentBlock.Edge.BlockAddr = DispatcherBlocks[Index].Address;
 					}
+
+					// Could cause issues later, most likely not though.
+					//
+					if (JumpRIP >= m_State->AlcatrazSection.VirtualAddress)
+					{
+						PushIns = false;
+					}
 				}
 
-				BlockCompleted();
+				BlockCompleted(PushIns);
 				break;
 			}
 			else if (IsCondJump(Ins))
@@ -446,7 +711,7 @@ std::vector<Alcatraz::CFSolver::DispatcherBlock> Alcatraz::CFSolver::GetDispatch
 				if (Ins.info.mnemonic == ZYDIS_MNEMONIC_CMP &&
 					Ins.info.operand_count_visible == 2 &&
 					Ins.operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-					Ins.operands[0].reg.value == m_State->DispatcherRegister &&
+					ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, Ins.operands[0].reg.value) == m_State->DispatcherRegister &&
 					Ins.operands[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE)
 				{
 					CurrentBlock.Index = Ins.operands[1].imm.value.u;
@@ -483,7 +748,7 @@ std::vector<Alcatraz::CFSolver::DispatcherBlock> Alcatraz::CFSolver::GetDispatch
 				if (Ins.info.mnemonic == ZYDIS_MNEMONIC_POP &&
 					Ins.info.operand_count_visible == 1 &&
 					Ins.operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-					Ins.operands[0].reg.value == ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, m_State->DispatcherRegister))
+					ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, Ins.operands[0].reg.value) == m_State->DispatcherRegister)
 				{
 					Index++;
 				}
@@ -539,17 +804,10 @@ std::vector<Alcatraz::CFSolver::DispatcherBlock> Alcatraz::CFSolver::GetDispatch
 	{
 		if (Result[i].Index != Result[i - 1].Index + 1)
 		{
-			LOG_F(ERROR, "Missing dispatcher block index between %d and %d", Result[i - 1].Index, Result[i].Index);
-			std::exit(1);
+			LOG_F(ERROR, "Missing dispatcher block index between %lld and %lld", Result[i - 1].Index, Result[i].Index);
+			return {};
 		}
 	}
-
-#if 0
-	for (const auto& DispatchBlock : Result)
-	{
-		LOG_F(INFO, "Dispatcher Block: %d - 0x%08X", DispatchBlock.Index, DispatchBlock.Address);
-	}
-#endif
 
 	return Result;
 }
@@ -617,7 +875,7 @@ bool Alcatraz::CFSolver::IsSolvingDispatcherIndexImpl(uint64_t RIP, FlattenedRou
 						Ins.info.mnemonic == ZYDIS_MNEMONIC_CMP &&
 						Ins.info.operand_count_visible == 2 &&
 						Ins.operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-						Ins.operands[0].reg.value == m_State->DispatcherRegister &&
+						ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, Ins.operands[0].reg.value) == m_State->DispatcherRegister &&
 						Ins.operands[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE)
 					{
 						if (OutRoutine)
@@ -648,7 +906,7 @@ bool Alcatraz::CFSolver::IsSolvingDispatcherIndexImpl(uint64_t RIP, FlattenedRou
 			if (Ins.info.mnemonic == ZYDIS_MNEMONIC_PUSH &&
 				Ins.info.operand_count_visible == 1 &&
 				Ins.operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-				Ins.operands[0].reg.value == ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, m_State->DispatcherRegister))
+				ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, Ins.operands[0].reg.value) == m_State->DispatcherRegister)
 			{
 				FoundPush = true;
 				PushAddress = Ins.runtime_address;
@@ -756,6 +1014,17 @@ bool Alcatraz::CFSolver::FixAntiDisasm(uint64_t RIP)
 	}
 
 	return false;
+}
+
+bool Alcatraz::CFSolver::EncodeJump(uint64_t RuntimeAddress, uint64_t JumpAddress, ZyanUSize& InsLength)
+{
+	ZydisEncoderRequest Jmp = {};
+	Jmp.mnemonic = ZYDIS_MNEMONIC_JMP;
+	Jmp.operand_count = 1;
+	Jmp.operands[0].type = ZYDIS_OPERAND_TYPE_IMMEDIATE;
+	Jmp.operands[0].imm.u = JumpAddress;
+
+	return ZYAN_SUCCESS(ZydisEncoderEncodeInstructionAbsolute(&Jmp, m_State->ImageBuffer.get() + RuntimeAddress, &InsLength, RuntimeAddress));
 }
 
 bool Alcatraz::CFSolver::IsCondJump(const ZydisDisassembledInstruction& Ins)

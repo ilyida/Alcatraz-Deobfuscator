@@ -6,6 +6,7 @@ void ParseArgs(int argc, char* argv[], argparse::ArgumentParser& args)
 {
 	args.add_argument("-if", "-infile").required();
 	args.add_argument("-of", "-outfile").required();
+	args.add_argument("-orl", "-outroutinelist").required();
 
 	try {
 		args.parse_args(argc, argv);
@@ -34,6 +35,7 @@ int main(int argc, char* argv[])
 
 	const std::string InFilePath = args.get("-if");
 	const std::string OutFilePath = args.get("-of");
+	const std::string OutRoutineList = args.get("-orl");
 
 	Alcatraz::Solver Solver(InFilePath);
 	if (!Solver.IsValid())
@@ -43,7 +45,7 @@ int main(int argc, char* argv[])
 	}
 	LOG_F(INFO, "Loaded image.");
 
-	if (!Solver.Solve(ZYDIS_REGISTER_EAX))
+	if (!Solver.Solve(OutRoutineList))
 	{
 		LOG_F(ERROR, "Failed to solve image!");
 		std::exit(1);
@@ -56,7 +58,4 @@ int main(int argc, char* argv[])
 		std::exit(1);
 	}
 	LOG_F(INFO, "Saved image.");
-	
-	LOG_F(INFO, "Finished.");
-	return 0;
 }

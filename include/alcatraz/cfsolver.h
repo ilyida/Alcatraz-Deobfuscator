@@ -4,6 +4,7 @@
 #include <unordered_set>
 #include <optional>
 #include <vector>
+#include <string>
 
 namespace Alcatraz
 {
@@ -14,12 +15,13 @@ namespace Alcatraz
 			: m_State(State) {}
 
 	public:
-		bool Solve();
+		bool Solve(const std::string& OutRoutineList);
 
 	private:
 		bool GatherRoutines();
 		bool CreateBasicBlocks();
 		bool EmitBasicBlocks();
+		bool DumpRoutineAddresses(const std::string& OutRoutineList);
 
 	private:
 		struct FlattenedRoutine
@@ -30,7 +32,10 @@ namespace Alcatraz
 				bool IsSolved = false;
 				uint64_t InstructionAddr = 0;	// The address of the instruction that begins the edge.
 				uint64_t BlockAddr = 0;			// The address of the edge block.
-				uint64_t ReassembledAddr = 0;	// The address in the unflattened section for the block.
+				//uint64_t ReassembledAddr = 0;	// The address in the unflattened section for the block.
+				uint64_t ReassembledInstructionSize = 0; // The size of the instruction at InstructionAddr in the reassembled block.
+				uint64_t ReassembledInstructionOffset = 0;
+				ZydisEncoderRequest EdgeIns = {};
 			};
 
 			struct BasicBlock
@@ -49,6 +54,8 @@ namespace Alcatraz
 
 			std::vector<BasicBlock> BasicBlocks = {};
 
+			size_t FirstDispatcherIndex = 0;
+
 			uint64_t OriginalAddr = 0;
 			uint64_t ReassembledAddr = 0;
 			uint64_t FirstCMPAddr = 0;
@@ -60,6 +67,7 @@ namespace Alcatraz
 		};
 
 	private:
+		bool RecursiveBlockEmittion(size_t StartIndex, std::vector<FlattenedRoutine::BasicBlock>& BasicBlocks, uint64_t DeobfSectionStart, uint64_t& DeobfSectionOffset, uint64_t& OutputStartAddress);
 		bool AssembleBasicBlocks(FlattenedRoutine& Routine);
 		bool FixBasicBlocks(FlattenedRoutine& Routine);
 		std::optional<FlattenedRoutine::BasicBlock> SplitBlock(FlattenedRoutine::BasicBlock& Block, uint64_t SplitAddress);
@@ -75,6 +83,7 @@ namespace Alcatraz
 
 	private:
 		bool FixAntiDisasm(uint64_t RIP);
+		bool EncodeJump(uint64_t RuntimeAddress, uint64_t JumpAddress, ZyanUSize& InsLength);
 		bool IsCondJump(const ZydisDisassembledInstruction& Ins);
 		bool IsJump(const ZydisDisassembledInstruction& Ins);
 
