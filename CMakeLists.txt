@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(EZFN-Deobfuscator)
+project(Alcatraz-Deobfuscator)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,21 +9,21 @@ add_subdirectory(dependencies/argparse)
 add_subdirectory(dependencies/loguru)
 add_subdirectory(dependencies/Zydis)
 
-add_executable(EZFN-Deobfuscator
+add_executable(Alcatraz-Deobfuscator
     src/main.cpp
     src/alcatraz/alcatraz.cpp
     src/alcatraz/cfsolver.cpp
     src/alcatraz/mutation.cpp
     include/alcatraz/mutation.h)
 
-target_include_directories(EZFN-Deobfuscator PRIVATE
+target_include_directories(Alcatraz-Deobfuscator PRIVATE
     include
     dependencies/Zydis/include
     dependencies/argparse/include
     dependencies/loguru
 )
 
-target_link_libraries(EZFN-Deobfuscator PRIVATE
+target_link_libraries(Alcatraz-Deobfuscator PRIVATE
     Zydis
     loguru
 )

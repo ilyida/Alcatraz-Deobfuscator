@@ -154,7 +154,7 @@ bool Alcatraz::CFSolver::RecursiveBlockEmittion(size_t StartIndex, std::vector<F
 				const auto CondTargetBlock = BlockScan(BasicBlock.ConditionalEdge.BlockAddr);
 				if (!CondTargetBlock.has_value())
 				{
-					LOG_F(ERROR, "Conditional edge does not point to a valid basic block!");
+					LOG_F(WARNING, "0x%08X - Conditional edge does not point to a valid basic block! May simply be a conditional jump to another routine.", BasicBlock.OriginalAddr);
 					return;
 				}
 
@@ -460,22 +460,36 @@ bool Alcatraz::CFSolver::AssembleBasicBlocks(FlattenedRoutine& Routine)
 
 					if (IsSolvingDispatcherIndex(CurrentBlock.Edge.BlockAddr))
 					{
-						uint64_t Index = 0;
-						if (!SolveDispatcherIndex(CurrentBlock.Edge.BlockAddr, Index))
+						// This is to fix an issue in some code where there is a JMP
+						// to another function that is also obfuscated by Alcatraz.
+						//
+						if (!IsDispatcherStart(CurrentBlock.Edge.BlockAddr))
 						{
-							// We cannot safely continue now, so we should return.
-							//
-							LOG_F(ERROR, "Failed to solve dispatcher index while assembling basic blocks!");
-							return false;
+							uint64_t Index = 0;
+							if (!SolveDispatcherIndex(CurrentBlock.Edge.BlockAddr, Index))
+							{
+								// We cannot safely continue now, so we should return.
+								//
+								LOG_F(ERROR, "Failed to solve dispatcher index while assembling basic blocks!");
+								return false;
+							}
+							CurrentBlock.Edge.BlockAddr = DispatcherBlocks[Index].Address;
 						}
-						CurrentBlock.Edge.BlockAddr = DispatcherBlocks[Index].Address;
+						else
+						{
+							// We have to push the JMP instruction and create no edge
+							// otherwise we will end up compiling an edge to DispatcherBlocks[0].
+							//
+							CurrentBlock.Edge = {};
+							BlockCompleted();
+						}
 					}
 
 					// Could cause issues later, most likely not though.
 					//
 					if (JumpRIP >= m_State->AlcatrazSection.VirtualAddress)
 					{
-						PushIns = false;
+						//PushIns = false;
 					}
 				}
 
@@ -507,15 +521,25 @@ bool Alcatraz::CFSolver::AssembleBasicBlocks(FlattenedRoutine& Routine)
 
 					if (IsSolvingDispatcherIndex(CurrentBlock.ConditionalEdge.BlockAddr))
 					{
-						uint64_t Index = 0;
-						if (!SolveDispatcherIndex(CurrentBlock.ConditionalEdge.BlockAddr, Index))
+						if (!IsDispatcherStart(CurrentBlock.ConditionalEdge.BlockAddr))
 						{
-							// We cannot safely continue now, so we should return.
-							//
-							LOG_F(ERROR, "Failed to solve dispatcher index while assembling basic blocks!");
-							return false;
+							uint64_t Index = 0;
+							if (!SolveDispatcherIndex(CurrentBlock.ConditionalEdge.BlockAddr, Index))
+							{
+								// We cannot safely continue now, so we should return.
+								//
+								LOG_F(ERROR, "Failed to solve dispatcher index while assembling basic blocks!");
+								return false;
+							}
+							CurrentBlock.ConditionalEdge.BlockAddr = DispatcherBlocks[Index].Address;
 						}
-						CurrentBlock.ConditionalEdge.BlockAddr = DispatcherBlocks[Index].Address;
+						else
+						{
+							// We have to push the JMP instruction and create no edge
+							// otherwise we will end up compiling an edge to DispatcherBlocks[0].
+							//
+							CurrentBlock.ConditionalEdge = {};
+						}
 					}
 				}
 

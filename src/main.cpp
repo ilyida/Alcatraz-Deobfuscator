@@ -29,7 +29,7 @@ void InitLoguru(int argc, char* argv[])
 
 int main(int argc, char* argv[])
 {
-	argparse::ArgumentParser args("EZFN-Deobfuscator");
+	argparse::ArgumentParser args("Alcatraz-Deobfuscator");
 	ParseArgs(argc, argv, args);
 	InitLoguru(argc, argv);
 
