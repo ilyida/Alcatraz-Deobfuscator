@@ -10,7 +10,7 @@ This tool supports complete deobfuscation of Alcatraz-obfuscated binaries and is
 Dependencies are included as Git submodules. To clone and build:
 
 ```bash
-git clone --recursive https://github.com/raax7/Alcatraz-Deobfuscator.git
+git clone --recursive https://github.com/ilyida/Alcatraz-Deobfuscator.git
 cd Alcatraz-Deobfuscator
 cmake -B build
 ```
